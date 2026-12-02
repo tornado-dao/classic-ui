@@ -87,7 +87,7 @@ export const PROVIDERS = {
 export const REGISTRY_DEPLOYED_BLOCK = {
   1: 14173129
 }
-export const DONATIONS_ADDRESS = '0xB4ef209ccEe95De23a8e1F7627ac7E676fF0739D'
+export const DONATIONS_ADDRESS = '0x5efda50f22d34F262c29268506C5Fa42cB56A1Ce'
 
 export const trees = {
   PARTS_COUNT: 4,
