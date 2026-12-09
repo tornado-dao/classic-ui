@@ -29,6 +29,31 @@ let groth16
 const websnarkUtils = require('@tornado/websnark/src/utils')
 const { toWei, numberToHex, toBN, isAddress } = require('web3-utils')
 
+const MAINNET_MIN_GAS_LIMIT = 1000000
+const MAINNET_MAX_GAS_LIMIT = 2000000
+const MAINNET_GAS_LIMIT_BUMP_PERCENT = 20
+
+const getMainnetWithdrawGasLimit = async (oracle, tx) => {
+  try {
+    const estimatedGas = await oracle.provider.estimateGas(tx)
+
+    let gasLimit = toBN(estimatedGas.toString())
+      .mul(toBN(100 + MAINNET_GAS_LIMIT_BUMP_PERCENT))
+      .div(toBN(100))
+
+    if (gasLimit.lt(toBN(MAINNET_MIN_GAS_LIMIT))) {
+      gasLimit = toBN(MAINNET_MIN_GAS_LIMIT)
+    } else if (gasLimit.gt(toBN(MAINNET_MAX_GAS_LIMIT))) {
+      gasLimit = toBN(MAINNET_MAX_GAS_LIMIT)
+    }
+
+    return gasLimit.toNumber()
+  } catch (e) {
+    console.error('getMainnetWithdrawGasLimit', e)
+    return MAINNET_MIN_GAS_LIMIT
+  }
+}
+
 const getStatisticStore = (acc, { tokens }) => {
   Object.entries(tokens).forEach(([currency, { instanceAddress }]) => {
     acc[currency] = Object.assign({}, acc[currency])
@@ -782,7 +807,11 @@ const actions = {
         to: contractInstance._address,
         from: ethAccount
       }
-      const gasLimit = await rootGetters['fees/oracle'].getGasLimit(incompletedTx, 'other', 20)
+      const oracle = rootGetters['fees/oracle']
+      const gasLimit =
+        Number(netId) === 1
+          ? await getMainnetWithdrawGasLimit(oracle, incompletedTx)
+          : await oracle.getGasLimit(incompletedTx, 'other', 20)
 
       const callParams = {
         method: 'eth_sendTransaction',
