@@ -252,7 +252,8 @@ export const actions = {
         return isUpdatedMajor && (Number(patch) >= 5 || netId !== 1) // Patch checking - also backwards compatibility for Mainnet
       }
 
-      if (!isRelayerUpdated()) {
+      // Only filter relayers by version on Ethereum Mainnet; other chains use defaults
+      if (netId === 1 && !isRelayerUpdated()) {
         throw new Error('Outdated version.')
       }
 

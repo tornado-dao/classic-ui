@@ -1,6 +1,37 @@
 /* eslint-disable no-console */
-import { toWei, fromWei, toBN } from 'web3-utils'
+import { toWei, fromWei, toBN, numberToHex } from 'web3-utils'
 import { TornadoFeeOracleV4, TornadoFeeOracleV5 } from '@tornado/tornado-oracles'
+
+const MAINNET_WITHDRAWAL_GAS = 800000
+const MAINNET_MIN_PRIORITY_FEE = toBN(300000000) // 0.3 gwei in wei
+
+async function applyMainnetPriorityFee(oracle, gasPriceParams) {
+  const provider = oracle.provider
+
+  try {
+    const [latestBlock, chainTip] = await Promise.all([
+      provider.getBlock('latest'),
+      provider.send('eth_maxPriorityFeePerGas', []).catch(() => null)
+    ])
+
+    let priorityFee = chainTip ? toBN(chainTip) : toBN(0)
+    if (priorityFee.lt(MAINNET_MIN_PRIORITY_FEE)) {
+      priorityFee = MAINNET_MIN_PRIORITY_FEE
+    }
+
+    const baseFee = toBN(latestBlock.baseFeePerGas.toString())
+
+    return {
+      ...gasPriceParams,
+      maxPriorityFeePerGas: numberToHex(priorityFee.toString()),
+      // 12.5% headroom: covers one full block's max baseFee growth (EIP-1559)
+      maxFeePerGas: numberToHex(baseFee.mul(toBN(125)).div(toBN(100)).add(priorityFee).toString())
+    }
+  } catch (e) {
+    console.error('applyMainnetPriorityFee', e)
+    return gasPriceParams
+  }
+}
 
 export const state = () => {
   return {
@@ -17,9 +48,23 @@ export const getters = {
     const { gasPrices } = rootGetters['metamask/networkConfig']
 
     // Return old oracle for backwards compatibility, if chain is ETH Mainnet
-    return netId === 1
-      ? new TornadoFeeOracleV4(netId, rpcUrl, gasPrices)
-      : new TornadoFeeOracleV5(netId, rpcUrl, gasPrices)
+    const oracle =
+      netId === 1
+        ? new TornadoFeeOracleV4(netId, rpcUrl, gasPrices)
+        : new TornadoFeeOracleV5(netId, rpcUrl, gasPrices)
+
+    // Mainnet-only: Relayer v4.1.7 validates fees against an 800000 withdrawal gas baseline
+    if (netId === 1) {
+      const getGasLimit = oracle.getGasLimit.bind(oracle)
+      oracle.getGasLimit = (tx, type, bumpPercent) => {
+        if (type === 'user_withdrawal') {
+          return Promise.resolve(MAINNET_WITHDRAWAL_GAS)
+        }
+        return getGasLimit(tx, type, bumpPercent)
+      }
+    }
+
+    return oracle
   },
   getGasPriceParams: (state) => {
     return state.gasPriceParams
@@ -50,7 +95,14 @@ export const actions = {
     const { pollInterval } = rootGetters['metamask/networkConfig']
 
     try {
-      const gasPriceParams = await getters.oracle.getGasPriceParams()
+      const oracle = getters.oracle
+      let gasPriceParams = await oracle.getGasPriceParams()
+
+      const netId = Number(rootGetters['metamask/netId'])
+      if (netId === 1 && gasPriceParams.maxPriorityFeePerGas) {
+        gasPriceParams = await applyMainnetPriorityFee(oracle, gasPriceParams)
+      }
+
       commit('SAVE_GAS_PARAMS', gasPriceParams)
     } catch (e) {
       console.error('fetchGasPrice', e)
